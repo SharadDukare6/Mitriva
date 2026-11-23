@@ -46,10 +46,11 @@ function reset() {
   global.fetch = async (_url, options) => {
     assert.equal(options.method, 'POST');
     assert.equal(options.headers.authkey, process.env.MSG91_AUTH_KEY);
-    const body = JSON.parse(options.body);
-    assert.equal(body.template_id, process.env.MSG91_TEMPLATE_ID);
-    assert.equal(body.recipients[0].mobiles, '919876543210');
-    assert.match(body.recipients[0].num, /^\d{6}$/);
+    const url = new URL(_url);
+    assert.equal(url.pathname, '/api/v5/otp');
+    assert.equal(url.searchParams.get('template_id'), process.env.MSG91_TEMPLATE_ID);
+    assert.equal(url.searchParams.get('mobile'), '919876543210');
+    assert.match(url.searchParams.get('otp'), /^\d{6}$/);
     return smsResult;
   };
 }
