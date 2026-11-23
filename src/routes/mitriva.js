@@ -7,6 +7,7 @@ const fs = require('fs');
 const { OAuth2Client } = require('google-auth-library');
 const { v4: uuidv4 } = require('uuid');
 const { getPool } = require('../db');
+const {grantVerifiedAdminLifetime}=require('../adminLifetime');
 const { requireMitrivaAuth, createSession, refreshSession, sha256 } = require('../mitrivaAuth');
 
 const router = express.Router();
@@ -173,6 +174,7 @@ router.post('/auth/otp/verify', async (req,res,next)=>{ try{
   let [users]=await getPool().execute('SELECT * FROM mtr_users WHERE phone_e164=? AND deleted_at IS NULL LIMIT 1',[phone]); let u=users[0];
   if(!u){ if(!req.body.isRegistration&&!isPlayReview) fail('No Mitriva account exists for this mobile number',404,'ACCOUNT_NOT_FOUND'); const id=uuidv4(); await getPool().execute(`INSERT INTO mtr_users(id,phone_e164,is_phone_verified,auth_provider,status,role,last_active_at) VALUES(?,?,1,'phone','active','member',UTC_TIMESTAMP(6))`,[id,phone]); await ensureDefaults(id); [users]=await getPool().execute('SELECT * FROM mtr_users WHERE id=?',[id]); u=users[0]; }
   else await getPool().execute(`UPDATE mtr_users SET is_phone_verified=1,last_active_at=UTC_TIMESTAMP(6) WHERE id=?`,[u.id]);
+  await grantVerifiedAdminLifetime(u.id,phone);
   const session=await createSession(u,req); res.json({success:true,user:await userDto(u.id),...session});
 }catch(e){next(e)} });
 

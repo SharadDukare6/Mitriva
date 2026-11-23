@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const {getPool} = require('./db');
+const {provisionAdminLifetimeAccounts} = require('./adminLifetime');
 
 const positions = {
   Mumbai:[19.0760,72.8777],Delhi:[28.6139,77.2090],Bengaluru:[12.9716,77.5946],
@@ -166,6 +167,7 @@ async function provisionPlayReviewAccount() {
 }
 async function runLaunchProvisioning(){
   await provisionPlayReviewAccount();
+  await provisionAdminLifetimeAccounts();
   if(process.env.MITRIVA_QA_PROVISION==='true') await provisionDemoFixtures();
   if(process.env.MITRIVA_OWNER_LIFETIME_GRANT==='true') await grantOwnerLifetime();
 }
