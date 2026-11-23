@@ -133,7 +133,39 @@ async function grantOwnerLifetime() {
   console.log('[Mitriva owner] lifetime premium verified for accounts='+matches.length+'; no expiry and no auto-renewal');
 }
 
+async function provisionPlayReviewAccount() {
+  if(process.env.MITRIVA_PLAY_REVIEW_ENABLED!=='true') return;
+  const phone=String(process.env.MITRIVA_PLAY_REVIEW_PHONE||'').replace(/\D/g,'');
+  const otp=String(process.env.MITRIVA_PLAY_REVIEW_OTP||'').trim();
+  if(!/^91[6-9]\d{9}$/.test(phone)||!/^\d{6}$/.test(otp)) {
+    console.error('[Mitriva review] Invalid reviewer credentials configuration');
+    return;
+  }
+  const pool=getPool();
+  const [users]=await pool.execute('SELECT id,role FROM mtr_users WHERE phone_e164=? AND deleted_at IS NULL',[phone]);
+  if(users.length>1 || users[0]?.role==='admin' || users[0]?.role==='demo'){
+    throw new Error('Play review phone collides with another restricted account');
+  }
+  let id=users[0]?.id;
+  if(!id){
+    id=crypto.randomUUID();
+    await pool.execute("INSERT INTO mtr_users(id,phone_e164,is_phone_verified,auth_provider,status,role) VALUES(?,?,1,'phone','active','member')",[id,phone]);
+  }
+  const [cities]=await pool.execute("SELECT id FROM mtr_city_master WHERE name='Pune' AND active=1 LIMIT 1");
+  if(!cities.length) throw new Error('Pune city missing for review account');
+  await pool.execute(
+    "INSERT INTO mtr_user_profiles(user_id,display_name,birth_date,gender,city,city_id,profession,bio,interests_json,is_profile_complete,verified) VALUES(?,'Mitriva App Review','1995-06-15','Man','Pune',?,'App reviewer','Dedicated account for Google Play app evaluation.',?,1,0) ON DUPLICATE KEY UPDATE display_name=VALUES(display_name),city=VALUES(city),city_id=VALUES(city_id),is_profile_complete=1",
+    [id,cities[0].id,JSON.stringify(['Music','Travel','Movies'])]
+  );
+  await pool.execute("INSERT INTO mtr_user_preferences(user_id,interested_in,relationship_goal,discovery_relationship_goal,minimum_age,maximum_age,distance_km,discovery_mode,selected_city,selected_city_id) VALUES(?,'Everyone','Any','Any',18,80,500,'city','Pune',?) ON DUPLICATE KEY UPDATE discovery_mode='city',selected_city='Pune',selected_city_id=VALUES(selected_city_id),verified_only=0,recently_active_only=0",[id,cities[0].id]);
+  await pool.execute("INSERT INTO mtr_user_settings(user_id,profile_visible) VALUES(?,0) ON DUPLICATE KEY UPDATE profile_visible=0",[id]);
+  await pool.execute("INSERT INTO mtr_subscriptions(user_id,plan_code,status,provider,starts_at,ends_at,auto_renew) VALUES(?,'lifetime','active','play_review',UTC_TIMESTAMP(6),NULL,0) ON DUPLICATE KEY UPDATE plan_code='lifetime',status='active',provider='play_review',ends_at=NULL,auto_renew=0",[id]);
+  const [check]=await pool.execute('SELECT p.is_profile_complete,s.profile_visible,t.plan_code,t.status FROM mtr_user_profiles p JOIN mtr_user_settings s ON s.user_id=p.user_id JOIN mtr_subscriptions t ON t.user_id=p.user_id WHERE p.user_id=?',[id]);
+  if(check.length!==1||Number(check[0].is_profile_complete)!==1||Number(check[0].profile_visible)!==0||check[0].plan_code!=='lifetime'||check[0].status!=='active')throw new Error('Play review account provisioning verification failed');
+  console.log('[Mitriva review] verified reviewer account provisioned, premium enabled, profile hidden from discovery');
+}
 async function runLaunchProvisioning(){
+  await provisionPlayReviewAccount();
   if(process.env.MITRIVA_QA_PROVISION==='true') await provisionDemoFixtures();
   if(process.env.MITRIVA_OWNER_LIFETIME_GRANT==='true') await grantOwnerLifetime();
 }
