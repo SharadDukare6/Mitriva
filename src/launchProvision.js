@@ -31,8 +31,8 @@ async function provisionDemoFixtures() {
     if(!/^(test-m|test-w)\d{2}\.jpg$/.test(filename) || !fs.existsSync(path.join(root,'public','mitriva-media','demo-fixtures',filename))) {
       throw new Error('Missing QA portrait for '+p.demoId);
     }
-    if(p.isDemo!==true || p.allowsInteractions!==false || !String(p.displayName).includes('(Demo)')) {
-      throw new Error('A QA fixture is missing mandatory demo labeling');
+    if(p.isDemo!==true || p.allowsInteractions!==false || !String(p.displayName).trim() || /\bdemo\b/i.test(String(p.displayName))) {
+      throw new Error('A QA fixture must retain internal test metadata and a clean display name');
     }
   }
   for(const city of Object.keys(positions)){
