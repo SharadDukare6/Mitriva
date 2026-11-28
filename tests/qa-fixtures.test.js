@@ -9,7 +9,7 @@ const owner='qa-owner-uuid';
 const target='qa-portrait-uuid';
 const fixture={id:target,legacy_user_id:7788,role:'demo',email:'mitriva.qa.pune-w01@example.invalid',status:'active'};
 const ownerData={id:owner,phone_e164:'917756998787',is_phone_verified:1,auth_provider:'sms',email:null,role:'member',status:'active'};
-let matchId=null, messages=[], blocks=[], interactions=[];
+let matchId=null, messages=[], blocks=[], interactions=[], reciprocalLiked=false;
 db.getPool=()=>({
  async execute(sql, params=[]){
    if(sql.includes('FROM mtr_users WHERE legacy_user_id')) return [[fixture]];
@@ -17,7 +17,7 @@ db.getPool=()=>({
    if(sql.includes('FROM mtr_users WHERE id=? AND deleted_at')) return [[params[0]===target?fixture:ownerData]];
    if(sql.includes('FROM mtr_subscriptions WHERE user_id')) return [[{plan_code:'lifetime',status:'active',within_paid_period:1}]];
    if(sql.includes('FROM mtr_daily_entitlement_usage')) return [[]];
-   if(sql.includes('FROM mtr_user_interactions WHERE actor_user_id')) return [[]];
+   if(sql.includes('FROM mtr_user_interactions WHERE actor_user_id')) return [reciprocalLiked?[{id:'incoming-like',action:'like'}]:[]];
    if(sql.includes('SELECT id,status FROM mtr_matches')) return [[...(matchId?[{id:matchId,status:'active'}]:[])]];
    if(sql.includes('INSERT INTO mtr_matches')) {matchId=params[0];return [{affectedRows:1}];}
    if(sql.includes("SELECT * FROM mtr_matches WHERE id=?")) return [[{id:matchId,status:'active',user_one_id:owner,user_two_id:target}]];
@@ -40,12 +40,21 @@ async function invoke(method,path,{body={},userId=owner,params={}}={}){
  },error=>{result.error=error;});
  return result;
 }
-test('Only verified owner can like and match the exact portrait QA fixture',async()=>{
- const res=await invoke('post','/interactions',{body:{targetUserId:7788,action:'like'}});
- assert.equal(res.error,null);
- assert.equal(res.data?.matched,true);
- assert.ok(res.data?.matchId);
+test('QA like alone does not create a match; reciprocal like does',async()=>{
+ const oneWay=await invoke('post','/interactions',{body:{targetUserId:7788,action:'like'}});
+ assert.equal(oneWay.error,null);
+ assert.equal(oneWay.data?.matched,false);
+ assert.equal(oneWay.data?.matchId,null);
+ assert.equal(matchId,null);
  assert.equal(interactions.length,1);
+ reciprocalLiked=true;
+ const mutual=await invoke('post','/interactions',{body:{targetUserId:7788,action:'like'}});
+ assert.equal(mutual.error,null);
+ assert.equal(mutual.data?.matched,true);
+ assert.ok(mutual.data?.matchId);
+ assert.ok(matchId);
+ const duplicate=await invoke('post','/interactions',{body:{targetUserId:7788,action:'like'}});
+ assert.equal(duplicate.data?.matched,false,'Already matched profiles must not repeat the popup');
  const denied=await invoke('post','/interactions',{body:{targetUserId:7788,action:'like'},userId:'not-owner'});
  assert.equal(denied.error?.status,403);
 });
