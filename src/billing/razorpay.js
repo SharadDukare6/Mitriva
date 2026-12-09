@@ -37,12 +37,8 @@ function enabled(env=process.env) {
   return env.MITRIVA_RAZORPAY_ENABLED === 'true' &&
     env.MITRIVA_GOOGLE_PLAY_ALT_BILLING_APPROVED === 'true' && credentialsReady(env);
 }
-function pilotOwner(user,env=process.env) {
-  const expected=String(env.MITRIVA_OWNER_EMAIL||'').trim().toLowerCase();
-  return Boolean(expected && user && user.status==='active' && !user.deleted_at &&
-    user.role!=='demo' && user.auth_provider==='google' &&
-    String(user.email||'').trim().toLowerCase()===expected);
-}
+const {ownerIdentity}=require('../ownerPaidTest');
+function pilotOwner(user,env=process.env) {return ownerIdentity(user,env);}
 function pilotEnabled(user,env=process.env) {
   return env.MITRIVA_DIRECT_PILOT_ENABLED==='true' &&
     /^rzp_live_/.test(env.RAZORPAY_KEY_ID||'') && credentialsReady(env) && pilotOwner(user,env);
@@ -52,7 +48,7 @@ async function enabledFor(req) {
   if(!isPilot(req)) return enabled();
   if(process.env.MITRIVA_DIRECT_PILOT_ENABLED!=='true') return false;
   const [rows]=await getPool().execute(
-    'SELECT email,auth_provider,status,role,deleted_at FROM mtr_users WHERE id=? LIMIT 1',[req.mitrivaUser.sub]);
+    'SELECT u.email,u.phone_e164,u.is_phone_verified,u.auth_provider,u.status,u.role,u.deleted_at FROM mtr_users u JOIN mtr_auth_sessions s ON s.user_id=u.id WHERE u.id=? AND s.id=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6) LIMIT 1',[req.mitrivaUser.sub,req.mitrivaUser.sid]);
   return pilotEnabled(rows[0]);
 }
 const gate = async (req, _res, next) => {
