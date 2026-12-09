@@ -26,9 +26,11 @@ test('raw webhook body must match signed bytes, not parsed JSON', () => {
 });
 test('Mitriva billing defaults to disabled and plans remain server-priced', () => {
   assert.equal(billing.enabled(), false);
-  assert.deepEqual(Object.keys(billing.PLANS).sort(), ['annual', 'monthly', 'quarterly']);
+  assert.deepEqual(Object.keys(billing.PLANS).sort(), ['annual', 'halfyearly', 'monthly', 'quarterly']);
   assert.equal(billing.PLANS.monthly.amount, 19900);
   assert.equal(billing.PLANS.quarterly.amount, 49900);
+  assert.equal(billing.PLANS.halfyearly.amount, 89900);
+  assert.equal(billing.PLANS.halfyearly.interval, 6);
   assert.equal(billing.PLANS.annual.amount, 149900);
 });
 test('webhook raw parser precedes JSON parser in server', () => {

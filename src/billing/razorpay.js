@@ -9,6 +9,7 @@ const router = express.Router();
 const PLANS = Object.freeze({
   monthly: { amount: 19900, interval: 1, period: 'monthly', total: 120, env: 'MITRIVA_RZP_MONTHLY_PLAN_ID' },
   quarterly: { amount: 49900, interval: 3, period: 'monthly', total: 40, env: 'MITRIVA_RZP_QUARTERLY_PLAN_ID' },
+  halfyearly: { amount: 89900, interval: 6, period: 'monthly', total: 20, env: 'MITRIVA_RZP_HALFYEARLY_PLAN_ID' },
   annual: { amount: 149900, interval: 1, period: 'yearly', total: 10, env: 'MITRIVA_RZP_ANNUAL_PLAN_ID' },
 });
 const failure = (message, status = 400, code = 'BILLING_ERROR') =>

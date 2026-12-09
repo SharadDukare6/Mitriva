@@ -29,9 +29,10 @@ Do not direct buyers to Razorpay checkout until policy requirements are met.
 ## Server secret configuration
 Place variables from .env.example in GoDaddy Mitriva app Settings > Environment
 Variables. Never put secrets in Git, Flutter, a screenshot, or this document.
-Create the three Razorpay plans in the Mitriva approved merchant dashboard:
+Create the four Razorpay plans in the Mitriva approved merchant dashboard:
   monthly: INR 199 every 1 month;
   quarterly: INR 499 every 3 months;
+  halfyearly: INR 899 every 6 months;
   annual: INR 1499 every 1 year.
 Record their `plan_...` IDs in the respective environment variables.
 Use a NEW webhook secret for Mitriva only and configure the webhook URL above.
@@ -41,7 +42,7 @@ This secret is independent of API keys (not a key rotation).
 1. Merchant MID, business classification and full Razorpay Subscriptions capability approved.
 2. Google Play India alternative billing enrollment and app integration completed.
 3. Complete genuine user consent, subscription pricing and cancellation language.
-4. Test all three plans, signature forgery, captured-vs-authorised, cancellations,
+4. Test all four plans, signature forgery, captured-vs-authorised, cancellations,
    failed charge, full refund, duplicate webhook, renewal, chargeback and expiration.
 5. Configure a merchant support and refund process, reconcile Razorpay with DB.
 6. Verify raw webhook secrets and idempotent processing in staging.

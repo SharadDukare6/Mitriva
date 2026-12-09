@@ -13,6 +13,7 @@ const { applyMitrivaMigration } = require('./src/migrations/mitriva');
 const { runLaunchProvisioning } = require('./src/launchProvision');
 const mitrivaRouter = require('./src/routes/mitriva');
 const { router: billingRouter, webhook: razorpayWebhook } = require('./src/billing/razorpay');
+const { probeRazorpay } = require('./src/billing/probe');
 const { configureMitrivaSocket } = require('./src/realtime/mitrivaSocket');
 
 const state = { state: 'starting', error: null };
@@ -89,6 +90,9 @@ async function bootstrap() {
     state.state = 'ready';
     state.error = null;
     console.log('[Mitriva] standalone database bootstrap ready.');
+    if (process.env.MITRIVA_RAZORPAY_ENABLED !== 'true') {
+      probeRazorpay().then(result => console.log('[Mitriva billing probe]', JSON.stringify(result)));
+    }
   } catch (error) {
     state.state = 'failed';
     state.error = error;
