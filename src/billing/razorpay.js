@@ -27,16 +27,38 @@ function subscriptionSignature(paymentId, subId, signature, secret) {
 function webhookSignature(raw, signature, secret) {
   return Buffer.isBuffer(raw) && Boolean(secret) && compare(signature, hash(secret, raw));
 }
-function enabled() {
-  return process.env.MITRIVA_RAZORPAY_ENABLED === 'true' &&
-    process.env.MITRIVA_RAZORPAY_BUSINESS_APPROVED === 'true' &&
-    process.env.MITRIVA_GOOGLE_PLAY_ALT_BILLING_APPROVED === 'true' &&
-    /^rzp_(test|live)_/.test(process.env.RAZORPAY_KEY_ID || '') &&
-    Boolean(process.env.RAZORPAY_KEY_SECRET && process.env.MITRIVA_RAZORPAY_WEBHOOK_SECRET) &&
-    Object.values(PLANS).every(x => /^plan_[a-zA-Z0-9]+$/.test(process.env[x.env] || ''));
+function credentialsReady(env=process.env) {
+  return env.MITRIVA_RAZORPAY_BUSINESS_APPROVED === 'true' &&
+    /^rzp_(test|live)_/.test(env.RAZORPAY_KEY_ID || '') &&
+    Boolean(env.RAZORPAY_KEY_SECRET && env.MITRIVA_RAZORPAY_WEBHOOK_SECRET) &&
+    Object.values(PLANS).every(x => /^plan_[a-zA-Z0-9]+$/.test(env[x.env] || ''));
 }
-const gate = (_req, _res, next) => next(enabled() ? undefined : failure(
-  'Mitriva billing is not yet enabled', 503, 'BILLING_DISABLED'));
+function enabled(env=process.env) {
+  return env.MITRIVA_RAZORPAY_ENABLED === 'true' &&
+    env.MITRIVA_GOOGLE_PLAY_ALT_BILLING_APPROVED === 'true' && credentialsReady(env);
+}
+function pilotOwner(user,env=process.env) {
+  const expected=String(env.MITRIVA_OWNER_EMAIL||'').trim().toLowerCase();
+  return Boolean(expected && user && user.status==='active' && !user.deleted_at &&
+    user.role!=='demo' && user.auth_provider==='google' &&
+    String(user.email||'').trim().toLowerCase()===expected);
+}
+function pilotEnabled(user,env=process.env) {
+  return env.MITRIVA_DIRECT_PILOT_ENABLED==='true' &&
+    /^rzp_live_/.test(env.RAZORPAY_KEY_ID||'') && credentialsReady(env) && pilotOwner(user,env);
+}
+const isPilot = req => String(req.baseUrl||'').endsWith('/direct-billing');
+async function enabledFor(req) {
+  if(!isPilot(req)) return enabled();
+  if(process.env.MITRIVA_DIRECT_PILOT_ENABLED!=='true') return false;
+  const [rows]=await getPool().execute(
+    'SELECT email,auth_provider,status,role,deleted_at FROM mtr_users WHERE id=? LIMIT 1',[req.mitrivaUser.sub]);
+  return pilotEnabled(rows[0]);
+}
+const gate = async (req, _res, next) => {
+  try { next(await enabledFor(req) ? undefined : failure('Mitriva billing is not yet enabled',503,'BILLING_DISABLED')); }
+  catch(e) { next(e); }
+};
 async function callApi(method, path, data) {
   const url = new URL(path, 'https://api.razorpay.com');
   if (url.origin !== 'https://api.razorpay.com' || !url.pathname.startsWith('/v1/')) {
@@ -50,11 +72,12 @@ async function callApi(method, path, data) {
   if (!resp.ok) throw failure('Gateway request was unsuccessful', 502, 'RAZORPAY_FAILED');
   return json;
 }
-router.get('/plans', requireMitrivaAuth, (_req, res) => res.json({
-  gateway: 'razorpay', enabled: enabled(),
-  plans: Object.entries(PLANS).map(([code, x]) =>
-    ({ code, priceInr: x.amount / 100, currency: 'INR', interval: x.interval, period: x.period })),
-}));
+router.get('/plans', requireMitrivaAuth, async (req,res,next) => {
+  try {
+    res.json({gateway:'razorpay',enabled:await enabledFor(req),
+      plans:Object.entries(PLANS).map(([code,x])=>({code,priceInr:x.amount/100,currency:'INR',interval:x.interval,period:x.period}))});
+  } catch(e) { next(e); }
+});
 router.post('/subscriptions', requireMitrivaAuth, gate, async (req, res, next) => {
   try {
     const code = String(req.body.planCode || '').toLowerCase();
@@ -74,9 +97,14 @@ router.post('/subscriptions', requireMitrivaAuth, gate, async (req, res, next) =
       [userId]);
     if (pending.length) {
       if (pending[0].status === 'creating') throw failure('Previous request needs reconciliation', 409);
+      if (pending[0].plan_code !== code) throw failure('An unfinished checkout exists for a different plan. Contact support before changing plans.',409,'PENDING_PLAN_MISMATCH');
       return res.json({ gateway: 'razorpay', keyId: process.env.RAZORPAY_KEY_ID,
         subscriptionId: pending[0].razorpay_id, planCode: pending[0].plan_code });
     }
+    const providerPlan=await callApi('GET','/v1/plans/'+encodeURIComponent(process.env[plan.env]));
+    if(providerPlan.id!==process.env[plan.env] || providerPlan.period!==plan.period ||
+      Number(providerPlan.interval)!==plan.interval || providerPlan.item?.currency!=='INR' ||
+      Number(providerPlan.item?.amount)!==plan.amount) throw failure('Gateway plan does not match current pricing',503,'PLAN_MISMATCH');
     const id = uuid();
     await pool.execute("INSERT INTO mtr_billing_subscriptions(id,user_id,plan_code,amount_paise,status) VALUES(?,?,?,?,'creating')",
       [id, userId, code, plan.amount]);
@@ -146,7 +174,7 @@ router.get('/subscriptions/current', requireMitrivaAuth, async (req, res, next) 
     const [rows] = await getPool().execute(
       'SELECT plan_code,status,razorpay_id,ends_at,auto_renew FROM mtr_billing_subscriptions WHERE user_id=? ORDER BY created_at DESC LIMIT 1',
       [req.mitrivaUser.sub]);
-    res.json({ checkoutEnabled: enabled(), subscription: rows[0] || null });
+    res.json({ checkoutEnabled: await enabledFor(req), subscription: rows[0] || null });
   } catch (e) { next(e); }
 });
 router.post('/subscriptions/cancel', requireMitrivaAuth, gate, async (req, res, next) => {
@@ -223,4 +251,4 @@ async function webhook(req, res, next) {
     res.json({ accepted: true });
   } catch (e) { next(e); }
 }
-module.exports = { router, webhook, enabled, PLANS, subscriptionSignature, webhookSignature };
+module.exports = { router, webhook, enabled, pilotEnabled, PLANS, subscriptionSignature, webhookSignature };
