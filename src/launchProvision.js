@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const {getPool} = require('./db');
 const {provisionAdminLifetimeAccounts} = require('./adminLifetime');
+const {suspendOwnerLifetime,revokeOwnerComplimentaryLifetime}=require('./ownerPaidTest');
 
 const positions = {
   Mumbai:[19.0760,72.8777],Delhi:[28.6139,77.2090],Bengaluru:[12.9716,77.5946],
@@ -106,6 +107,7 @@ async function grantOwnerLifetime() {
   // A separately created SMS account and verified Google account may legitimately be two records.
   // Grant both only when each individual login identifier has been verified by its provider.
   for(const user of matches){
+    if(suspendOwnerLifetime(user))continue;
     const phoneMatch=user.phone_e164===phone && Number(user.is_phone_verified)===1;
     const emailMatch=String(user.email||'').toLowerCase()===email && user.auth_provider==='google';
     if(user.role==='demo'||user.status!=='active'||user.deleted_at||(!phoneMatch&&!emailMatch)){
@@ -122,6 +124,7 @@ async function grantOwnerLifetime() {
     }
   }
   for(const user of matches){
+    if(suspendOwnerLifetime(user))continue;
     await pool.execute(
       "INSERT INTO mtr_subscriptions(user_id,plan_code,status,provider,provider_subscription_id,starts_at,ends_at,auto_renew) VALUES(?,'lifetime','active','complimentary',NULL,UTC_TIMESTAMP(6),NULL,0) ON DUPLICATE KEY UPDATE plan_code='lifetime',status='active',provider='complimentary',provider_subscription_id=NULL,starts_at=COALESCE(starts_at,UTC_TIMESTAMP(6)),ends_at=NULL,auto_renew=0",
       [user.id]
@@ -166,6 +169,7 @@ async function provisionPlayReviewAccount() {
   console.log('[Mitriva review] verified reviewer account provisioned, premium enabled, profile hidden from discovery');
 }
 async function runLaunchProvisioning(){
+  await revokeOwnerComplimentaryLifetime();
   await provisionPlayReviewAccount();
   await provisionAdminLifetimeAccounts();
   if(process.env.MITRIVA_QA_PROVISION==='true') await provisionDemoFixtures();

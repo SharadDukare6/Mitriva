@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('crypto');
 const {getPool} = require('./db');
+const {suspendOwnerLifetime}=require('./ownerPaidTest');
 
 function adminPhones() {
   const raw=String(process.env.MITRIVA_ADMIN_LIFETIME_PHONES||'').trim();
@@ -14,8 +15,9 @@ async function grantVerifiedAdminLifetime(userId, phoneNumber) {
   const phone=String(phoneNumber||'').replace(/\D/g,'');
   if(!adminPhones().includes(phone)) return false;
   const pool=getPool();
-  const [rows]=await pool.execute("SELECT id,phone_e164,is_phone_verified,status,deleted_at,role FROM mtr_users WHERE id=? AND phone_e164=? LIMIT 1",[userId,phone]);
+  const [rows]=await pool.execute("SELECT id,phone_e164,is_phone_verified,status,deleted_at,role,email,auth_provider FROM mtr_users WHERE id=? AND phone_e164=? LIMIT 1",[userId,phone]);
   const u=rows[0];
+  if(suspendOwnerLifetime(u)) return false;
   if(!u || u.status!=='active'||u.deleted_at||Number(u.is_phone_verified)!==1 || !['member','admin'].includes(u.role))
     throw new Error('Admin entitlement requires an active, verified phone account');
   const [paid]=await pool.execute("SELECT id FROM mtr_billing_subscriptions WHERE user_id=? AND status IN ('active','pending') AND auto_renew=1 LIMIT 1",[userId]);
