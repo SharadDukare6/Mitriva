@@ -167,15 +167,15 @@ router.post('/subscriptions/cancel', requireMitrivaAuth, gate, async (req, res, 
 });
 async function webhook(req, res, next) {
   try {
-    if (!enabled()) return res.status(503).json({ error: 'BILLING_DISABLED' });
+    if (!process.env.MITRIVA_RAZORPAY_WEBHOOK_SECRET) return res.status(503).json({ error: 'WEBHOOK_NOT_CONFIGURED' });
     if (!webhookSignature(req.body, req.get('x-razorpay-signature'),
       process.env.MITRIVA_RAZORPAY_WEBHOOK_SECRET)) return res.status(401).json({ error: 'INVALID_SIGNATURE' });
     const id = String(req.get('x-razorpay-event-id') || '');
     if (!/^[a-zA-Z0-9_-]{4,120}$/.test(id)) return res.status(400).json({ error: 'INVALID_EVENT_ID' });
     const event = JSON.parse(req.body.toString('utf8'));
-    const payId = event.payload?.payment?.entity?.id;
+    const payId = event.event === 'refund.processed' ? event.payload?.refund?.entity?.payment_id : event.payload?.payment?.entity?.id;
     // A refund of the most recent paid charge must revoke its entitlement.
-    if (event.event === 'payment.refunded' && payId) {
+    if (['refund.processed', 'payment.refunded'].includes(event.event) && /^pay_[a-zA-Z0-9]+$/.test(String(payId || ''))) {
       const pool = getPool();
       const [rows] = await pool.execute(
         "SELECT * FROM mtr_billing_subscriptions WHERE last_payment_id=? AND status='active' LIMIT 1",
@@ -190,7 +190,7 @@ async function webhook(req, res, next) {
       if (prev[0]?.processed_at) return res.json({ duplicate: true });
       await pool.execute(
         'INSERT IGNORE INTO mtr_billing_webhooks(event_id,razorpay_id,event_name) VALUES(?,?,?)',
-        [id, rows[0].razorpay_id, 'payment.refunded']);
+        [id, rows[0].razorpay_id, event.event]);
       await pool.execute(
         "UPDATE mtr_billing_subscriptions SET status='refunded',auto_renew=0 WHERE id=?",
         [rows[0].id]);
