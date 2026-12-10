@@ -4,21 +4,25 @@ const crypto = require('crypto');
 const {getPool} = require('../db');
 const {requireMitrivaAuth} = require('../mitrivaAuth');
 const {ownerIdentity} = require('../ownerPaidTest');
-const router = express.Router();
 const PLANS = Object.freeze({monthly:{amount:199,months:1},quarterly:{amount:499,months:3},halfyearly:{amount:899,months:6},annual:{amount:1499,months:12}});
 const fail=(message,status=400,code='BILLING_ERROR')=>Object.assign(new Error(message),{status,code});
-const mode=()=>process.env.MITRIVA_CASHFREE_ENV==='production'?'production':'sandbox';
-const credentials=()=>Boolean(process.env.MITRIVA_CASHFREE_APP_ID && process.env.MITRIVA_CASHFREE_SECRET_KEY);
+function createBilling({sandbox=false}={}) {
+const router=express.Router();
+const mode=()=>sandbox?'sandbox':'production';
+const keyId=()=>sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_APP_ID:process.env.MITRIVA_CASHFREE_APP_ID;
+const secretKey=()=>sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_SECRET_KEY:process.env.MITRIVA_CASHFREE_SECRET_KEY;
+const credentials=()=>Boolean(keyId() && secretKey());
 async function eligible(req) {
   // Owner-only direct distribution until store choice and reporting are integrated.
-  if(!String(req.baseUrl||'').endsWith('/direct-billing') || process.env.MITRIVA_CASHFREE_DIRECT_PILOT_ENABLED!=='true' || !credentials())return null;
+  if(!String(req.baseUrl||'').endsWith(sandbox?'/sandbox-billing':'/direct-billing') || (sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_ENABLED:process.env.MITRIVA_CASHFREE_DIRECT_PILOT_ENABLED)!=='true' || !credentials())return null;
+  if(!sandbox && process.env.MITRIVA_CASHFREE_ENV!=='production')return null;
   if(mode()==='production' && process.env.MITRIVA_CASHFREE_BUSINESS_APPROVED!=='true')return null;
   const [rows]=await getPool().execute('SELECT u.* FROM mtr_users u JOIN mtr_auth_sessions s ON s.user_id=u.id WHERE u.id=? AND s.id=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6) LIMIT 1',[req.mitrivaUser.sub,req.mitrivaUser.sid]);
   return ownerIdentity(rows[0])?rows[0]:null;
 }
 async function callApi(method,path,data,idempotency){
   const base=mode()==='production'?'https://api.cashfree.com/pg':'https://sandbox.cashfree.com/pg';
-  const headers={'x-api-version':'2025-01-01','x-client-id':process.env.MITRIVA_CASHFREE_APP_ID,'x-client-secret':process.env.MITRIVA_CASHFREE_SECRET_KEY,'content-type':'application/json'};
+  const headers={'x-api-version':'2025-01-01','x-client-id':keyId(),'x-client-secret':secretKey(),'content-type':'application/json'};
   if(idempotency)headers['x-idempotency-key']=idempotency;
   const response=await fetch(base+path,{method,headers,body:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(18000)});
   const json=await response.json().catch(()=>null);
@@ -65,7 +69,7 @@ async function reconcile(orderId, userId){
     if(current.status==='activated'||current.status==='sandbox_verified'){
       await conn.commit();return {premiumActivated:current.status==='activated',sandboxVerified:current.status==='sandbox_verified'};
     }
-    if(row.environment==='sandbox'){
+    if(sandbox || row.environment==='sandbox'){
       await conn.execute("UPDATE mtr_cashfree_orders SET status='sandbox_verified',payment_id=? WHERE order_id=?",[String(paid.cf_payment_id),orderId]);
       await conn.commit();return {premiumActivated:false,sandboxVerified:true};
     }
@@ -81,7 +85,7 @@ async function reconcile(orderId, userId){
   }catch(e){await conn.rollback();throw e;}finally{conn.release();}
 }
 router.get('/plans',requireMitrivaAuth,async(req,res,next)=>{
-  try{res.json({gateway:'cashfree',enabled:Boolean(await eligible(req)),plans:Object.entries(PLANS).map(([code,p])=>({code,priceInr:p.amount,currency:'INR',interval:p.months,period:'monthly'}))});}catch(e){next(e);}
+  try{res.json({gateway:'cashfree',environment:mode(),enabled:Boolean(await eligible(req)),plans:Object.entries(PLANS).map(([code,p])=>({code,priceInr:p.amount,currency:'INR',interval:p.months,period:'monthly'}))});}catch(e){next(e);}
 });
 router.post('/orders',requireMitrivaAuth,async(req,res,next)=>{
   try{
@@ -95,7 +99,7 @@ router.post('/orders',requireMitrivaAuth,async(req,res,next)=>{
       await conn.beginTransaction();
       await conn.execute('SELECT id FROM mtr_users WHERE id=? FOR UPDATE',[user.id]);
       const [active]=await conn.execute("SELECT user_id FROM mtr_subscriptions WHERE user_id=? AND status='active' AND plan_code<>'free' AND (ends_at IS NULL OR ends_at>UTC_TIMESTAMP(6))",[user.id]);
-      if(active.length)throw fail('Manage your existing membership first',409);
+      if(!sandbox && active.length)throw fail('Manage your existing membership first',409);
       const [pending]=await conn.execute("SELECT * FROM mtr_cashfree_orders WHERE user_id=? AND status IN ('creating','pending') AND environment=? ORDER BY created_at DESC LIMIT 1",[user.id,mode()]);
       previous=pending[0];
       if(!previous){
@@ -136,7 +140,7 @@ function validWebhook(raw,timestamp,signature,secret){
 }
 async function webhook(req,res,next){
   try{
-    if(!validWebhook(req.body,req.get('x-webhook-timestamp'),req.get('x-webhook-signature'),process.env.MITRIVA_CASHFREE_SECRET_KEY))return res.status(401).json({error:'INVALID_SIGNATURE'});
+    if(!validWebhook(req.body,req.get('x-webhook-timestamp'),req.get('x-webhook-signature'),secretKey()))return res.status(401).json({error:'INVALID_SIGNATURE'});
     const event=JSON.parse(req.body.toString('utf8'));
     if(event.type!=='PAYMENT_SUCCESS_WEBHOOK')return res.json({ignored:true});
     const id=String(event.data?.order?.order_id||'');
@@ -146,4 +150,8 @@ async function webhook(req,res,next){
     res.json({accepted:true});
   }catch(e){next(e);}
 }
-module.exports={router,webhook,migrate,validPayment,validWebhook,PLANS};
+return {router,webhook,migrate,validPayment,validWebhook,PLANS};
+}
+const live=createBilling();
+const sandboxBilling=createBilling({sandbox:true});
+module.exports={...live,sandboxBilling};

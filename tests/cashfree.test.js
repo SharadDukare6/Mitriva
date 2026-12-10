@@ -23,3 +23,26 @@ test('webhook signature uses original bytes and timestamp',()=>{
   assert.equal(validWebhook(Buffer.from('{}'),timestamp,sig,secret),false);
   assert.equal(validWebhook(body,timestamp,sig,'wrong'),false);
 });
+
+test('sandbox and live webhooks require distinct signatures',async()=>{
+  const live=require('../src/billing/cashfree');
+  const env=process.env;
+  const names=['MITRIVA_CASHFREE_SECRET_KEY','MITRIVA_CASHFREE_SANDBOX_SECRET_KEY'];
+  const previous=names.map(n=>env[n]);
+  env[names[0]]='mock-live-key';
+  env[names[1]]='mock-sandbox-key';
+  const body=Buffer.from('{"type":"TEST_CONNECTIVITY"}');
+  const ts='12345';
+  const request=key=>({body,get:n=>n==='x-webhook-timestamp'?ts:crypto.createHmac('sha256',key).update(ts).update(body).digest('base64')});
+  async function response(handler,key){
+    const res={statusCode:200,status(c){this.statusCode=c;return this;},json(d){this.data=d;return this;}};
+    await handler(request(key),res,e=>{throw e;});
+    return res;
+  }
+  try{
+    assert.equal((await response(live.webhook,'mock-sandbox-key')).statusCode,401);
+    assert.equal((await response(live.sandboxBilling.webhook,'mock-live-key')).statusCode,401);
+    assert.deepEqual((await response(live.sandboxBilling.webhook,'mock-sandbox-key')).data,{ignored:true});
+    assert.deepEqual((await response(live.webhook,'mock-live-key')).data,{ignored:true});
+  }finally{names.forEach((n,i)=>{if(previous[i]===undefined)delete env[n];else env[n]=previous[i];});}
+});

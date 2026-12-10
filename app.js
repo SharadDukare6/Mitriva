@@ -12,7 +12,7 @@ const { corsOptions } = require('./src/config');
 const { applyMitrivaMigration } = require('./src/migrations/mitriva');
 const { runLaunchProvisioning } = require('./src/launchProvision');
 const mitrivaRouter = require('./src/routes/mitriva');
-const { router: billingRouter, webhook: cashfreeWebhook, migrate: migrateCashfree } = require('./src/billing/cashfree');
+const { router: billingRouter, webhook: cashfreeWebhook, migrate: migrateCashfree, sandboxBilling } = require('./src/billing/cashfree');
 const { configureMitrivaSocket } = require('./src/realtime/mitrivaSocket');
 
 const state = { state: 'starting', error: null };
@@ -26,6 +26,7 @@ app.use(compression());
 app.use(cors(corsOptions));
 app.post(base + '/billing/webhooks/cashfree',
   express.raw({ type: 'application/json', limit: '256kb' }), requireReady, cashfreeWebhook);
+app.post(base + '/sandbox-billing/webhooks/cashfree', express.raw({ type: 'application/json', limit: '256kb' }), requireReady, sandboxBilling.webhook);
 app.use(express.json({ limit: '12mb' }));
 app.use(express.urlencoded({ extended: false, limit: '12mb' }));
 app.use('/public', express.static(path.join(__dirname, 'public')));
@@ -55,6 +56,7 @@ app.get('/health', (_req, res) => res.status(state.state === 'failed' ? 503 : 20
 app.get(base + '/system/bootstrap-status', (_req, res) => res.status(state.state === 'ready' ? 200 : 503).json(healthPayload()));
 app.use(base + '/billing', requireReady, billingRouter);
 app.use(base + '/direct-billing', requireReady, billingRouter);
+app.use(base + '/sandbox-billing', requireReady, sandboxBilling.router);
 app.use(base, requireReady, mitrivaRouter);
 
 app.use((req, res) => res.status(404).json({ success: false, error: 'NOT_FOUND', message: 'Route not found: ' + req.method + ' ' + req.originalUrl }));
