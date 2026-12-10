@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const {getPool} = require('../db');
 const {requireMitrivaAuth} = require('../mitrivaAuth');
 const {ownerIdentity} = require('../ownerPaidTest');
+const {paymentTestIdentity} = require('./paymentTestIdentity');
 const PLANS = Object.freeze({monthly:{amount:199,months:1},quarterly:{amount:499,months:3},halfyearly:{amount:899,months:6},annual:{amount:1499,months:12}});
 const fail=(message,status=400,code='BILLING_ERROR')=>Object.assign(new Error(message),{status,code});
 function createBilling({sandbox=false}={}) {
@@ -13,7 +14,7 @@ const keyId=()=>sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_APP_ID:process.env.
 const secretKey=()=>sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_SECRET_KEY:process.env.MITRIVA_CASHFREE_SECRET_KEY;
 const credentials=()=>Boolean(keyId() && secretKey());
 async function eligible(req) {
-  // Owner-only direct distribution until store choice and reporting are integrated.
+  // Explicitly authorized QA accounts only; never grant all customers access.
   const web=!sandbox && String(req.baseUrl||'').endsWith('/website-billing');
   const enabled=web?process.env.MITRIVA_CASHFREE_WEB_OWNER_ENABLED:(sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_ENABLED:process.env.MITRIVA_CASHFREE_DIRECT_PILOT_ENABLED);
   if((!web && !String(req.baseUrl||'').endsWith(sandbox?'/sandbox-billing':'/direct-billing')) || enabled!=='true' || !credentials())return null;
@@ -21,7 +22,8 @@ async function eligible(req) {
   if(!sandbox && process.env.MITRIVA_CASHFREE_ENV!=='production')return null;
   if(mode()==='production' && process.env.MITRIVA_CASHFREE_BUSINESS_APPROVED!=='true')return null;
   const [rows]=await getPool().execute('SELECT u.* FROM mtr_users u JOIN mtr_auth_sessions s ON s.user_id=u.id WHERE u.id=? AND s.id=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6) LIMIT 1',[req.mitrivaUser.sub,req.mitrivaUser.sid]);
-  return ownerIdentity(rows[0])?rows[0]:null;
+  const user=rows[0];
+  return (ownerIdentity(user) || (!web && !sandbox && paymentTestIdentity(user)))?user:null;
 }
 async function callApi(method,path,data,idempotency){
   const base=mode()==='production'?'https://api.cashfree.com/pg':'https://sandbox.cashfree.com/pg';
