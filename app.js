@@ -56,6 +56,7 @@ app.get('/health', (_req, res) => res.status(state.state === 'failed' ? 503 : 20
 app.get(base + '/system/bootstrap-status', (_req, res) => res.status(state.state === 'ready' ? 200 : 503).json(healthPayload()));
 app.use(base + '/billing', requireReady, billingRouter);
 app.use(base + '/direct-billing', requireReady, billingRouter);
+app.use(base + '/website-billing', requireReady, billingRouter);
 app.use(base + '/sandbox-billing', requireReady, sandboxBilling.router);
 app.use(base, requireReady, mitrivaRouter);
 

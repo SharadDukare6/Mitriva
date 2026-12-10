@@ -14,7 +14,10 @@ const secretKey=()=>sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_SECRET_KEY:proc
 const credentials=()=>Boolean(keyId() && secretKey());
 async function eligible(req) {
   // Owner-only direct distribution until store choice and reporting are integrated.
-  if(!String(req.baseUrl||'').endsWith(sandbox?'/sandbox-billing':'/direct-billing') || (sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_ENABLED:process.env.MITRIVA_CASHFREE_DIRECT_PILOT_ENABLED)!=='true' || !credentials())return null;
+  const web=!sandbox && String(req.baseUrl||'').endsWith('/website-billing');
+  const enabled=web?process.env.MITRIVA_CASHFREE_WEB_OWNER_ENABLED:(sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_ENABLED:process.env.MITRIVA_CASHFREE_DIRECT_PILOT_ENABLED);
+  if((!web && !String(req.baseUrl||'').endsWith(sandbox?'/sandbox-billing':'/direct-billing')) || enabled!=='true' || !credentials())return null;
+  if(web && req.get('origin')!=='https://mitriva.in')return null;
   if(!sandbox && process.env.MITRIVA_CASHFREE_ENV!=='production')return null;
   if(mode()==='production' && process.env.MITRIVA_CASHFREE_BUSINESS_APPROVED!=='true')return null;
   const [rows]=await getPool().execute('SELECT u.* FROM mtr_users u JOIN mtr_auth_sessions s ON s.user_id=u.id WHERE u.id=? AND s.id=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6) LIMIT 1',[req.mitrivaUser.sub,req.mitrivaUser.sid]);
@@ -116,7 +119,7 @@ router.post('/orders',requireMitrivaAuth,async(req,res,next)=>{
     }
     const details={customer_id:user.id,customer_phone:phone};
     if(user.email)details.customer_email=user.email;
-    const order=await callApi('POST','/orders',{order_id:id,order_amount:plan.amount,order_currency:'INR',customer_details:details,order_expiry_time:new Date(Date.now()+30*60*1000).toISOString(),order_meta:{payment_methods:'upi,cc,dc'}},id.slice(4).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'));
+    const order=await callApi('POST','/orders',{order_id:id,order_amount:plan.amount,order_currency:'INR',customer_details:details,order_expiry_time:new Date(Date.now()+30*60*1000).toISOString(),order_meta:{payment_methods:'upi,cc,dc',...(String(req.baseUrl||'').endsWith('/website-billing')?{return_url:'https://mitriva.in/web-application/premium-checkout.html?order_id='+encodeURIComponent(id)}:{})}},id.slice(4).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'));
     if(order.order_id!==id || !order.payment_session_id)throw fail('Invalid Cashfree session',502);
     await pool.execute("UPDATE mtr_cashfree_orders SET payment_session_id=?,status='pending' WHERE order_id=?",[order.payment_session_id,id]);
     res.status(201).json({gateway:'cashfree',orderId:id,paymentSessionId:order.payment_session_id,planCode:code,environment:mode()});
