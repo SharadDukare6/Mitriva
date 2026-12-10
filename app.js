@@ -12,8 +12,7 @@ const { corsOptions } = require('./src/config');
 const { applyMitrivaMigration } = require('./src/migrations/mitriva');
 const { runLaunchProvisioning } = require('./src/launchProvision');
 const mitrivaRouter = require('./src/routes/mitriva');
-const { router: billingRouter, webhook: razorpayWebhook } = require('./src/billing/razorpay');
-const { probeRazorpay } = require('./src/billing/probe');
+const { router: billingRouter, webhook: cashfreeWebhook, migrate: migrateCashfree } = require('./src/billing/cashfree');
 const { configureMitrivaSocket } = require('./src/realtime/mitrivaSocket');
 
 const state = { state: 'starting', error: null };
@@ -25,8 +24,8 @@ app.disable('x-powered-by');
 app.use(helmet());
 app.use(compression());
 app.use(cors(corsOptions));
-app.post(base + '/billing/webhooks/razorpay',
-  express.raw({ type: 'application/json', limit: '256kb' }), razorpayWebhook);
+app.post(base + '/billing/webhooks/cashfree',
+  express.raw({ type: 'application/json', limit: '256kb' }), requireReady, cashfreeWebhook);
 app.use(express.json({ limit: '12mb' }));
 app.use(express.urlencoded({ extended: false, limit: '12mb' }));
 app.use('/public', express.static(path.join(__dirname, 'public')));
@@ -82,6 +81,7 @@ async function bootstrap() {
   state.state = 'migrating';
   try {
     await applyMitrivaMigration();
+    await migrateCashfree();
     try {
       await runLaunchProvisioning();
     } catch (provisionError) {
@@ -91,9 +91,7 @@ async function bootstrap() {
     state.state = 'ready';
     state.error = null;
     console.log('[Mitriva] standalone database bootstrap ready.');
-    if (process.env.MITRIVA_RAZORPAY_ENABLED !== 'true') {
-      probeRazorpay().then(result => console.log('[Mitriva billing probe]', JSON.stringify(result)));
-    }
+
   } catch (error) {
     state.state = 'failed';
     state.error = error;

@@ -17,7 +17,7 @@ test('revocation targets only verified owner complimentary lifetime and preserve
  const pool={execute:async(sql,args)=>{
   if(sql.startsWith('SELECT id,'))return [[owner,phone]];
   if(sql.startsWith('UPDATE')){assert.match(sql,/plan_code='lifetime' AND provider='complimentary'/);assert.match(sql,/provider_subscription_id IS NULL AND auto_renew=0/);changed.push(args[0]);return [{affectedRows:args[0]==='phone-id'?1:0}];}
-  return [[args[0]==='owner-id'?{plan_code:'monthly',status:'active',provider:'razorpay',auto_renew:1}:{plan_code:'free',status:'free'}]];
+  return [[args[0]==='owner-id'?{plan_code:'monthly',status:'active',provider:'cashfree',auto_renew:0}:{plan_code:'free',status:'free'}]];
  }};
  assert.deepEqual(await revokeOwnerComplimentaryLifetime(env,pool),{matched:2,revoked:1});
  assert.deepEqual(changed,['owner-id','phone-id']);
