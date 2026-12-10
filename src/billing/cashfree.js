@@ -5,6 +5,7 @@ const {getPool} = require('../db');
 const {requireMitrivaAuth} = require('../mitrivaAuth');
 const {ownerIdentity} = require('../ownerPaidTest');
 const {paymentTestIdentity} = require('./paymentTestIdentity');
+const {customerPaymentIdentity} = require('./customerPaymentIdentity');
 const PLANS = Object.freeze({monthly:{amount:199,months:1},quarterly:{amount:499,months:3},halfyearly:{amount:899,months:6},annual:{amount:1499,months:12}});
 const fail=(message,status=400,code='BILLING_ERROR')=>Object.assign(new Error(message),{status,code});
 function createBilling({sandbox=false}={}) {
@@ -16,14 +17,15 @@ const credentials=()=>Boolean(keyId() && secretKey());
 async function eligible(req) {
   // Explicitly authorized QA accounts only; never grant all customers access.
   const web=!sandbox && String(req.baseUrl||'').endsWith('/website-billing');
-  const enabled=web?process.env.MITRIVA_CASHFREE_WEB_OWNER_ENABLED:(sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_ENABLED:process.env.MITRIVA_CASHFREE_DIRECT_PILOT_ENABLED);
+  const webPublic=web && process.env.MITRIVA_CASHFREE_WEB_PUBLIC_ENABLED==='true';
+  const enabled=web?(webPublic?'true':process.env.MITRIVA_CASHFREE_WEB_OWNER_ENABLED):(sandbox?process.env.MITRIVA_CASHFREE_SANDBOX_ENABLED:process.env.MITRIVA_CASHFREE_DIRECT_PILOT_ENABLED);
   if((!web && !String(req.baseUrl||'').endsWith(sandbox?'/sandbox-billing':'/direct-billing')) || enabled!=='true' || !credentials())return null;
   if(web && req.get('origin')!=='https://mitriva.in')return null;
   if(!sandbox && process.env.MITRIVA_CASHFREE_ENV!=='production')return null;
   if(mode()==='production' && process.env.MITRIVA_CASHFREE_BUSINESS_APPROVED!=='true')return null;
   const [rows]=await getPool().execute('SELECT u.* FROM mtr_users u JOIN mtr_auth_sessions s ON s.user_id=u.id WHERE u.id=? AND s.id=? AND s.revoked_at IS NULL AND s.expires_at>UTC_TIMESTAMP(6) LIMIT 1',[req.mitrivaUser.sub,req.mitrivaUser.sid]);
   const user=rows[0];
-  return (ownerIdentity(user) || (!web && !sandbox && paymentTestIdentity(user)))?user:null;
+  return (ownerIdentity(user) || (!web && !sandbox && paymentTestIdentity(user)) || (webPublic && customerPaymentIdentity(user)))?user:null;
 }
 async function callApi(method,path,data,idempotency){
   const base=mode()==='production'?'https://api.cashfree.com/pg':'https://sandbox.cashfree.com/pg';
@@ -96,7 +98,7 @@ router.post('/orders',requireMitrivaAuth,async(req,res,next)=>{
   try{
     const user=await eligible(req);if(!user)throw fail('Cashfree checkout is not enabled',503);
     const code=String(req.body.planCode||'');const plan=Object.hasOwn(PLANS,code)?PLANS[code]:null;if(!plan)throw fail('Unknown plan');
-    const phone=String(user.phone_e164||process.env.MITRIVA_OWNER_PHONE||'').replace(/\D/g,'').replace(/^91(?=\d{10}$)/,'');
+    const phone=String(user.phone_e164||(ownerIdentity(user)?process.env.MITRIVA_OWNER_PHONE:'')||'').replace(/\D/g,'').replace(/^91(?=\d{10}$)/,'');
     if(!/^[6-9]\d{9}$/.test(phone))throw fail('A valid mobile number is required for checkout');
     const pool=getPool(),conn=await pool.getConnection();
     let id,previous;

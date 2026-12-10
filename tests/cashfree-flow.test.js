@@ -8,12 +8,13 @@ const crypto=require('crypto');
 // Isolated fixture: no network to Cashfree and no real DB or accounts.
 const actualFetch=global.fetch;
 const user={id:'qa-owner',status:'active',role:'member',auth_provider:'google',email:'qa@example.invalid',phone_e164:'919999999999'};
+const customer={id:'qa-customer',status:'active',role:'member',auth_provider:'google',email:'customer@example.invalid',phone_e164:'919876543210',is_phone_verified:1};
 const state={orders:new Map(),subscriptions:[],remote:new Map(),payments:new Map(),writes:0,created:0};
 const env={MITRIVA_OWNER_EMAIL:user.email,MITRIVA_CASHFREE_SANDBOX_ENABLED:'true',MITRIVA_CASHFREE_SANDBOX_APP_ID:'fake',MITRIVA_CASHFREE_SANDBOX_SECRET_KEY:'fake-sandbox',MITRIVA_CASHFREE_WEB_OWNER_ENABLED:'true',MITRIVA_CASHFREE_ENV:'production',MITRIVA_CASHFREE_DIRECT_PILOT_ENABLED:'true',MITRIVA_CASHFREE_BUSINESS_APPROVED:'true',MITRIVA_CASHFREE_APP_ID:'fake',MITRIVA_CASHFREE_SECRET_KEY:'fake-live'};
 Object.assign(process.env,env);
 let queue=Promise.resolve();
 const pool={async execute(sql,args=[]){
- if(sql.includes('JOIN mtr_auth_sessions'))return [args[0]===user.id? [user]:[]];
+ if(sql.includes('JOIN mtr_auth_sessions'))return [args[0]===user.id?[user]:args[0]===customer.id?[customer]:[]];
  if(sql.startsWith('SELECT id FROM mtr_users'))return [[{id:user.id}]];
  if(sql.startsWith('SELECT * FROM mtr_cashfree_orders WHERE order_id='))return [[state.orders.get(args[0])].filter(Boolean)];
  if(sql.startsWith('SELECT * FROM mtr_cashfree_orders WHERE user_id=')||sql.startsWith('SELECT order_id FROM mtr_cashfree_orders'))return [[...state.orders.values()].filter(o=>o.user_id===args[0]&&o.environment===args[1]&&['pending','creating'].includes(o.status))];
@@ -59,5 +60,22 @@ test('HTTP payment routes: sandbox success, cancellation, failure, tampering, re
  await t.test('sandbox cannot activate live access; repeated verification idempotent',async()=>{markPaid(id);for(let i=0;i<3;i++){const r=await verify(sb,id);assert.equal(r.data.sandboxVerified,true);assert.equal(r.data.premiumActivated,false);}assert.equal(state.writes,0);assert.equal((await verify(live,id)).status,409);});
  await t.test('expired order cannot activate access',async()=>{const next=await make(sb,'annual');state.remote.get(next.orderId).order_status='EXPIRED';assert.equal((await verify(sb,next.orderId)).data.status,'EXPIRED');assert.equal(state.orders.get(next.orderId).status,'expired');assert.equal(state.writes,0);});
  await t.test('mock production success grants one fixed-duration membership even on repeated callbacks',async()=>{assert.equal((await req(web+'/plans',null,user.id,'https://invalid.example')).data.enabled,false);assert.equal((await req(web+'/plans',null,'other')).data.enabled,false);assert.equal((await req(web+'/plans')).data.enabled,true);const o=await make(web,'quarterly');markPaid(o.orderId,499);const results=await Promise.all([verify(web,o.orderId),verify(live,o.orderId)]);assert.ok(results.every(r=>r.data.premiumActivated));assert.equal(state.writes,1);assert.equal(state.subscriptions[0].months,3);assert.equal(state.subscriptions[0].plan_code,'quarterly');assert.equal((await verify(sb,o.orderId)).status,409);});
+ await t.test('public website flag grants verified customer checkout only on website, not Android pilot',async()=>{
+   assert.equal((await req(web+'/plans',null,customer.id)).data.enabled,false);
+   process.env.MITRIVA_CASHFREE_WEB_PUBLIC_ENABLED='true';
+   try{
+     assert.equal((await req(web+'/plans',null,customer.id)).data.enabled,true);
+     assert.equal((await req(web+'/plans',null,customer.id,'https://invalid.example')).data.enabled,false);
+     assert.equal((await req(live+'/plans',null,customer.id)).data.enabled,false);
+     assert.equal((await req(sb+'/plans',null,customer.id)).data.enabled,false);
+     assert.equal((await req(web+'/orders',{planCode:'monthly'},customer.id)).status,201);
+     const o=[...state.orders.values()].find(x=>x.user_id===customer.id);
+     assert.equal(o.amount_inr,199);
+     assert.equal((await verify(web,o.order_id,user.id)).status,404);
+     markPaid(o.order_id);
+     assert.equal((await verify(web,o.order_id,customer.id)).data.premiumActivated,true);
+     assert.equal(state.subscriptions.filter(x=>x.user_id===customer.id).length,1);
+   }finally{delete process.env.MITRIVA_CASHFREE_WEB_PUBLIC_ENABLED;}
+ });
  }finally{server.closeAllConnections();await new Promise(r=>server.close(r));global.fetch=actualFetch;}
 });
